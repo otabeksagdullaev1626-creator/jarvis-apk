@@ -1,36 +1,41 @@
 <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-*{box-sizing:border-box;margin:0}body{font:14px sans-serif;color:#d8f4ff;background:radial-gradient(circle at 50% 30%,#0b2b45,#030a14 70%) fixed;padding:10px}
-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}b{letter-spacing:6px;color:#3fe0ff;font-size:20px}#clock{color:#3fe0ff;font-size:22px}
-main{display:grid;gap:10px;grid-template-columns:1fr}@media(min-width:800px){main{grid-template-columns:230px 1fr 260px}}
-section{background:#06182acc;border:1px solid #17617f;border-radius:4px 16px;padding:10px;margin-bottom:10px}h2{font-size:12px;color:#6fd8f5;margin-bottom:8px}
-button,select,input{font:inherit;color:#d8f4ff;background:#0a2a40;border:1px solid #1d7fa3;border-radius:8px;padding:10px;width:100%;margin-bottom:6px}
-#orb{display:block;width:170px;height:170px;margin:6px auto;border-radius:50%;border:2px solid #3fe0ff;background:repeating-radial-gradient(circle,#3fe0ff22 0 2px,transparent 2px 14px);box-shadow:0 0 40px #3fe0ff88,inset 0 0 40px #3fe0ff55;font-size:22px;letter-spacing:4px}
-.busy{animation:p 1s infinite alternate}@keyframes p{to{box-shadow:0 0 80px #3fe0ff,inset 0 0 70px #3fe0ff}}
-#log{height:240px;overflow:auto;white-space:pre-wrap;line-height:1.5}
-.r{display:flex;justify-content:space-between;margin:4px 0}progress{width:100%;height:6px;accent-color:#3fe0ff}
-li{display:flex;gap:6px;justify-content:space-between;margin-bottom:6px}ul{padding:0}li button{width:auto;padding:2px 8px;margin:0}
+*{box-sizing:border-box;margin:0}body{font:15px sans-serif;color:#dff6ff;background:#030a14 radial-gradient(circle at 50% 0,#0d3552,transparent 65%);height:100vh;padding:10px;display:grid;gap:10px;grid-template:auto minmax(0,1fr)/220px 1fr 250px}
+header{grid-column:1/-1;display:flex;justify-content:space-between}b{letter-spacing:8px;color:#4fe3ff;font-size:22px}
+.col{display:flex;flex-direction:column;gap:10px;min-height:0;overflow:auto}section{background:#07192bd9;border:1px solid #154d68;border-radius:14px;padding:12px}
+h2{font-size:11px;letter-spacing:2px;color:#62cbe8;margin-bottom:8px}button,select,input[type=text]{font:inherit;color:inherit;background:#0b2b42;border:1px solid #1c7597;border-radius:10px;padding:10px;width:100%;margin-bottom:6px}
+label{display:block;margin:8px 0}progress{width:100%;height:5px;accent-color:#4fe3ff}
+#wrap{text-align:center}#orb{width:130px;height:130px;border-radius:50%;border:3px double #4fe3ff;background:radial-gradient(#4fe3ff55,#04111f 70%);box-shadow:0 0 30px #4fe3ff77}
+.listen{animation:p .9s infinite alternate}.think{border-style:dashed!important;animation:s 2s linear infinite}.speak{animation:p .35s infinite alternate}
+@keyframes p{to{transform:scale(1.08);box-shadow:0 0 60px #4fe3ff}}@keyframes s{to{transform:rotate(360deg)}}
+#st{color:#62cbe8;min-height:20px}#log{flex:1;min-height:120px;overflow:auto;display:flex;flex-direction:column;gap:8px}
+.m{padding:10px 14px;border-radius:14px;max-width:85%;white-space:pre-wrap;background:#0b2b42;align-self:flex-start}.me{background:#12617f;align-self:flex-end}.err{background:#5a2030}
+li{display:flex;justify-content:space-between;margin-bottom:6px}ul{padding:0}li button{width:auto;padding:0 8px;margin:0}
+@media(max-width:800px){body{height:auto;grid-template:none/1fr}#log{height:300px;flex:none}}
 </style>
 <header><b>JARVIS</b><span id="clock"></span></header>
-<main>
-<div><section><h2>TIZIM HOLATI</h2><div id="stats"></div></section>
-<section><h2>REJIM</h2><select id="mode"><option value="">Suhbatdosh</option><option value="Ты эксперт-программист.">Kodchi</option><option value="Переводи между узбекским, русским и английским.">Tarjimon</option></select><button onclick="A.setKey()">API kalit</button></section></div>
-<div><section><button id="orb" onclick="A.listen()">GAPIR</button><div id="log">Tinglashga tayyorman.</div><input id="q" placeholder="Buyruq yozing va Enter bosing"></section></div>
-<div><section><h2>TEZKOR BUYRUQLAR</h2><button onclick="send('Дай краткую сводку моих задач на сегодня')">Kunlik xulosa</button><button onclick="A.calendar()">Taqvim</button><button onclick="send('Создай интерфейс калькулятора')">Kalkulyator</button></section>
-<section><h2>VAZIFALAR</h2><input id="t" placeholder="Yangi vazifa"><ul id="tasks"></ul></section>
-<section><h2>XOTIRA</h2><ul id="mem"></ul></section></div>
-</main>
+<div class="col"><section><h2>TIZIM</h2><div id="stats"></div></section>
+<section><h2>SOZLAMALAR</h2><label><input type="checkbox" id="auto"> Avto tinglash</label><label><input type="checkbox" id="wake"> Faqat «Джарвис» desam</label><select id="mode"><option value="">Suhbatdosh</option><option value="Ты эксперт-программист.">Kodchi</option><option value="Переводи между узбекским, русским и английским.">Tarjimon</option></select><button onclick="A.setKey()">API kalit</button></section></div>
+<div class="col"><div id="wrap"><button id="orb" onclick="A.listen()" aria-label="Gapirish"></button><div id="st"></div></div><div id="log"></div><input type="text" id="q" placeholder="Yozing va Enter bosing"><button onclick="A.stop()">Ovozni to‘xtatish</button></div>
+<div class="col"><section><button onclick="send('Дай краткую сводку моих задач на сегодня')">Kunlik xulosa</button><button onclick="send('Какие главные новости сегодня?')">Yangiliklar</button><button onclick="send('Создай интерфейс калькулятора')">Kalkulyator</button><button onclick="A.calendar()">Taqvim</button></section>
+<section><h2>VAZIFALAR</h2><input type="text" id="t" placeholder="Yangi vazifa"><ul id="tasks"></ul></section><section><h2>XOTIRA</h2><ul id="mem"></ul></section></div>
 <script>
 const $=i=>document.getElementById(i),load=k=>{try{return JSON.parse(localStorage[k])}catch(e){return[]}};
 const data={tasks:load('tasks'),mem:load('mem')};let busy=false;
 function draw(){for(const k in data){localStorage[k]=JSON.stringify(data[k]);$(k).replaceChildren(...data[k].map((x,i)=>{const l=document.createElement('li'),s=document.createElement('span'),b=document.createElement('button');s.textContent=x;b.textContent='✕';b.onclick=()=>{data[k].splice(i,1);draw()};l.append(s,b);return l}))}}
-function say(s){$('log').textContent+='\n\n'+s;$('log').scrollTop=1e9}
-function state(v){busy=v;$('orb').classList.toggle('busy',v);$('orb').textContent=v?'…':'GAPIR'}
-function send(q){if(busy||!q)return false;state(true);say('Siz: '+q);A.ask(q,$('mode').value+'\nЗадачи: '+data.tasks.join('; ')+'\nПамять: '+data.mem.join('; '));return true}
-function onReply(j){const r=JSON.parse(j),a=r.action||{};state(false);say('Jarvis: '+r.say);if(a.type=='task'&&a.text)data.tasks.push(a.text);if(a.type=='remember'&&a.text)data.mem.push(a.text);draw()}
-function onError(m){state(false);say('Xato: '+m)}
+function add(t,c){const d=document.createElement('div');d.className='m '+(c||'');d.textContent=t;$('log').append(d);$('log').scrollTop=1e9}
+function orb(c,t){$('orb').className=c;$('st').textContent=t}
+function ear(s){if(busy)return;s=='listen'?orb(s,'Tinglayapman…'):s=='speak'?orb(s,'Gapiryapman…'):orb('','Orbni bosib gapiring')}
+function partial(t){if(t)$('st').textContent=t}
+function heard(t){if(t&&(!$('wake').checked||/джарвис|jarvis/i.test(t)))send(t)}
+function send(q){if(busy||!q)return false;busy=true;orb('think','O‘ylayapman…');add(q,'me');A.ask(q,$('mode').value+'\nЗадачи: '+data.tasks.join('; ')+'\nПамять: '+data.mem.join('; '));return true}
+function onReply(j){const r=JSON.parse(j),a=r.action||{};busy=false;orb('','');add(r.say);if(a.type=='task'&&a.text)data.tasks.push(a.text);if(a.type=='remember'&&a.text)data.mem.push(a.text);draw()}
+function onError(m){busy=false;orb('','Orbni bosib gapiring');add(m,'err')}
 $('q').onkeydown=e=>{if(e.key=='Enter'&&send(e.target.value.trim()))e.target.value=''};
 $('t').onkeydown=e=>{const v=e.target.value.trim();if(e.key=='Enter'&&v){data.tasks.push(v);e.target.value='';draw()}};
-function tick(){$('clock').textContent=new Date().toLocaleTimeString('ru-RU');const s=JSON.parse(A.stats());$('stats').innerHTML=[['Operativ xotira',s.ram],['Disk',s.disk],['Batareya',s.bat]].map(([n,v])=>`<div class="r"><span>${n}</span><span>${v}%</span></div><progress max="100" value="${v}"></progress>`).join('')+`<div class="r"><span>Internet</span><span>${s.net?'Ulangan':'Yo‘q'}</span></div>`}
-draw();tick();setInterval(tick,1000);
+$('auto').checked=localStorage.auto!='0';$('wake').checked=localStorage.wake=='1';
+$('auto').onchange=e=>{localStorage.auto=e.target.checked?'1':'0';A.setAuto(e.target.checked)};
+$('wake').onchange=e=>localStorage.wake=e.target.checked?'1':'0';
+function tick(){$('clock').textContent=new Date().toLocaleString('ru-RU');const s=JSON.parse(A.stats());$('stats').innerHTML=[['Xotira',s.ram],['Disk',s.disk],['Batareya',s.bat]].map(([n,v])=>`${n}: ${v}%<progress max="100" value="${v}"></progress>`).join('<br>')+`<br>Internet: ${s.net?'bor':'yo‘q'}`}
+A.setAuto($('auto').checked);draw();tick();setInterval(tick,2000);ear('off');
 </script>

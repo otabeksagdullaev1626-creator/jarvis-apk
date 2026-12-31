@@ -6,7 +6,10 @@ import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.*
 import android.provider.AlarmClock
+import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.TextToSpeech
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -24,7 +27,15 @@ class MainActivity : Activity() {
     private lateinit var tts: TextToSpeech
     private val history = mutableListOf<JSONObject>()
     private val prefs by lazy { getSharedPreferences("s", MODE_PRIVATE) }
-    private val system = """Ты Jarvis, голосовой помощник на Android-планшете. Отвечай по-русски, кратко.
+    private var ear: SpeechRecognizer? = null
+    private var auto = true
+    private var active = false
+    private var hearing = false
+    private var thinking = false
+    private var speaking = false
+    private val handler = Handler(Looper.getMainLooper())
+    private val again = Runnable { hear(false) }
+    private val system = """Ты Jarvis, голосовой помощник на Android-планшете. Отвечай по-русски, точно и по делу. Свежие факты проверяй поиском. Не знаешь или не расслышал - скажи или переспроси, не выдумывай.
 Верни только JSON: {"say":"ответ","html":"","action":null}.
 html: только если просят интерфейс или инструмент, полная самодостаточная страница без внешних ссылок.
 action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minute":0}, {"type":"task","text":"задача"}, {"type":"remember","text":"факт"} или null.
@@ -44,21 +55,59 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
         }
         setContentView(root)
         tts = TextToSpeech(this) { if (it == TextToSpeech.SUCCESS) tts.language = Locale("ru", "RU") }
+        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(id: String?) {}
+            override fun onDone(id: String?) = runOnUiThread { quiet() }
+            @Deprecated("Deprecated in Java")
+            override fun onError(id: String?) = runOnUiThread { quiet() }
+        })
+        if (SpeechRecognizer.isRecognitionAvailable(this)) ear = SpeechRecognizer.createSpeechRecognizer(this).apply { setRecognitionListener(listener) }
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0) requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 2)
         if (prefs.getString("key", "").isNullOrEmpty()) askKey()
         update()
     }
 
-    override fun onDestroy() { tts.shutdown(); super.onDestroy() }
+    override fun onDestroy() { handler.removeCallbacks(again); ear?.destroy(); tts.shutdown(); super.onDestroy() }
+    override fun onResume() { super.onResume(); active = true; later(800) }
+    override fun onPause() { active = false; deaf(); super.onPause() }
+    override fun onRequestPermissionsResult(c: Int, p: Array<String>, g: IntArray) { later(300) }
+
+    private fun later(ms: Long) { handler.removeCallbacks(again); handler.postDelayed(again, ms) }
+    private fun deaf() { handler.removeCallbacks(again); ear?.cancel(); hearing = false; js("ear", "off") }
+    private fun quiet() { speaking = false; js("ear", "off"); later(500) }
+
+    private fun hear(force: Boolean) {
+        if (!active || thinking || speaking || hearing || (!auto && !force)) return
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0) return
+        val e = ear ?: return js("onError", "Ovozni tanish xizmati topilmadi")
+        hearing = true; js("ear", "listen")
+        e.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true))
+    }
+
+    private fun words(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
+
+    private val listener = object : RecognitionListener {
+        override fun onResults(b: Bundle?) { hearing = false; js("ear", "off"); js("heard", words(b)); later(900) }
+        override fun onPartialResults(b: Bundle?) { js("partial", words(b)) }
+        override fun onError(error: Int) {
+            hearing = false; js("ear", "off")
+            if (error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) later(if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 2000 else 700)
+        }
+        override fun onReadyForSpeech(p: Bundle?) {}
+        override fun onBeginningOfSpeech() {}
+        override fun onRmsChanged(v: Float) {}
+        override fun onBufferReceived(b: ByteArray?) {}
+        override fun onEndOfSpeech() {}
+        override fun onEvent(t: Int, p: Bundle?) {}
+    }
 
     inner class Bridge {
-        @JavascriptInterface fun listen() = runOnUiThread {
-            tts.stop()
-            try {
-                startActivityForResult(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU"), 1)
-            } catch (e: ActivityNotFoundException) { js("onError", "Ovozni tanish xizmati topilmadi") }
-        }
+        @JavascriptInterface fun listen() { runOnUiThread { tts.stop(); speaking = false; deaf(); hear(true) } }
+        @JavascriptInterface fun stop() { runOnUiThread { tts.stop(); quiet() } }
+        @JavascriptInterface fun setAuto(on: Boolean) { runOnUiThread { auto = on; if (on) later(300) else deaf() } }
         @JavascriptInterface fun ask(q: String, context: String) { runOnUiThread { request(q, context) } }
         @JavascriptInterface fun setKey() { runOnUiThread { askKey() } }
         @JavascriptInterface fun calendar() { runOnUiThread { launch(Intent(Intent.ACTION_VIEW, Uri.parse("content://com.android.calendar/time"))) } }
@@ -77,12 +126,6 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
 
     private fun js(fn: String, arg: String) = web.evaluateJavascript("$fn(${JSONObject.quote(arg)})", null)
 
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(r: Int, c: Int, d: Intent?) {
-        super.onActivityResult(r, c, d)
-        if (r == 1) d?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { js("send", it) }
-    }
-
     private fun askKey() {
         val e = EditText(this)
         AlertDialog.Builder(this).setTitle("Gemini API kalit").setView(e)
@@ -93,11 +136,12 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
     private fun msg(role: String, t: String) = JSONObject().put("role", role).put("parts", JSONArray().put(JSONObject().put("text", t)))
 
     private fun request(q: String, context: String) {
+        thinking = true; deaf()
         val body = JSONObject()
-            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", "$system\n$context"))))
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", "$system\nСейчас: ${java.time.ZonedDateTime.now()}\n$context"))))
             .put("contents", JSONArray(history + msg("user", q)))
-            .put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
-            .toString()
+            .put("generationConfig", JSONObject().put("responseMimeType", "application/json")
+                .put("thinkingConfig", JSONObject().put("thinkingLevel", "low")))
         thread {
             val result = runCatching {
                 val c = post(body)
@@ -105,33 +149,36 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
                 JSONObject((0 until parts.length()).map { parts.getJSONObject(it) }.filter { !it.optBoolean("thought") }.joinToString("") { it.optString("text") })
             }
             runOnUiThread {
+                thinking = false
                 result.onSuccess { r ->
-                    history.add(msg("user", q)); history.add(msg("model", r.toString()))
+                    history.add(msg("user", q)); history.add(msg("model", JSONObject().put("say", r.optString("say")).toString()))
                     while (history.size > 12) history.removeAt(0)
                     js("onReply", r.toString())
-                    tts.speak(r.optString("say"), TextToSpeech.QUEUE_FLUSH, null, "a")
+                    speaking = true; js("ear", "speak")
+                    if (tts.speak(r.optString("say"), TextToSpeech.QUEUE_FLUSH, null, "a") != TextToSpeech.SUCCESS) quiet()
                     val html = r.optString("html")
                     if (html.isNotBlank()) show(html)
                     r.optJSONObject("action")?.let { act(it) }
-                }.onFailure { js("onError", it.message ?: "noma'lum xato") }
+                }.onFailure { js("onError", it.message ?: "noma'lum xato"); later(1000) }
             }
         }
     }
 
-    private fun post(body: String): HttpURLConnection {
+    private fun post(body: JSONObject): HttpURLConnection {
         var code = 0
-        for ((i, m) in listOf("gemini-flash-latest", "gemini-flash-latest", "gemini-3.5-flash-lite").withIndex()) {
-            if (i > 0) Thread.sleep(2000)
+        val flash = "gemini-flash-latest"
+        for ((m, search) in listOf(flash to true, flash to false, "gemini-3.5-flash-lite" to false)) {
+            if (search) body.put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject()))) else body.remove("tools")
             val c = URL("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent").openConnection() as HttpURLConnection
-            c.connectTimeout = 15000; c.readTimeout = 120000; c.doOutput = true
+            c.connectTimeout = 10000; c.readTimeout = 60000; c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json")
             c.setRequestProperty("x-goog-api-key", prefs.getString("key", ""))
-            c.outputStream.use { it.write(body.toByteArray()) }
+            c.outputStream.use { it.write(body.toString().toByteArray()) }
             code = c.responseCode
             if (code == 200) return c
-            if (code != 429 && code < 500) break
+            if (code == 401 || code == 403) break
         }
-        error("Server xatosi $code: " + if (code == 429) "limit tugadi, keyinroq urining" else if (code >= 500) "Google serveri band, keyinroq urining" else "API kalitni tekshiring")
+        error("Server xatosi $code: " + if (code == 429) "limit tugadi, keyinroq urining" else if (code >= 500) "Google serveri band" else "API kalitni tekshiring")
     }
 
     // Generated pages get their own WebView, without access to the bridge.

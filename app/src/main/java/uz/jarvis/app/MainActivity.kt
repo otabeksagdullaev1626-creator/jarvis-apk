@@ -20,6 +20,7 @@ import android.webkit.WebView
 import android.widget.EditText
 import android.widget.FrameLayout
 import org.json.JSONArray
+import org.xmlpull.v1.XmlPullParser
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -34,13 +35,16 @@ class MainActivity : Activity() {
     private var ear: SpeechRecognizer? = null
     private var auto = true
     private var voice = true
+    private var lang = "ru-RU"
+    private var canSpeak = true
+    @Volatile private var searched = false
     private var active = false
     private var hearing = false
     private var thinking = false
     private var speaking = false
     private val handler = Handler(Looper.getMainLooper())
     private val again = Runnable { hear(false) }
-    private val system = """Ты Jarvis, голосовой помощник на Android-планшете. Отвечай по-русски, точно и по делу. Свежие факты проверяй поиском. Не знаешь или не расслышал - скажи или переспроси, не выдумывай.
+    private val system = """Ты Jarvis, голосовой помощник на Android-планшете. Отвечай на языке пользователя (русский или узбекский латиницей), точно и по делу. Свежие факты проверяй поиском. Не знаешь или не расслышал - скажи или переспроси, не выдумывай.
 Верни только JSON: {"say":"ответ","html":"","action":null}.
 html: только если просят интерфейс или инструмент, полная самодостаточная страница без внешних ссылок.
 action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minute":0}, {"type":"task","text":"задача"}, {"type":"remember","text":"факт"}, {"type":"timer","value":"секунды"}, {"type":"torch","value":"on|off"}, {"type":"volume","value":"up|down"}, {"type":"search|youtube|maps","value":"запрос"}, {"type":"dial","value":"номер"}, {"type":"settings","value":"wifi|bluetooth|sound|display"} или null.
@@ -59,7 +63,7 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
             setOnApplyWindowInsetsListener { v, i -> v.setPadding(i.systemWindowInsetLeft, i.systemWindowInsetTop, i.systemWindowInsetRight, i.systemWindowInsetBottom); i }
         }
         setContentView(root)
-        tts = TextToSpeech(this) { if (it == TextToSpeech.SUCCESS) tts.language = Locale("ru", "RU") }
+        tts = TextToSpeech(this) { if (it == TextToSpeech.SUCCESS) applyLang() }
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) {}
             override fun onDone(id: String?) = runOnUiThread { quiet() }
@@ -69,7 +73,6 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
         if (SpeechRecognizer.isRecognitionAvailable(this)) ear = SpeechRecognizer.createSpeechRecognizer(this).apply { setRecognitionListener(listener) }
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0) requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 2)
         if (prefs.getString("key", "").isNullOrEmpty()) askKey()
-        update()
     }
 
     override fun onDestroy() { handler.removeCallbacks(again); ear?.destroy(); tts.shutdown(); super.onDestroy() }
@@ -88,7 +91,7 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
         hearing = true; js("ear", "listen")
         e.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true))
     }
 
@@ -113,6 +116,15 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
         @JavascriptInterface fun listen() { runOnUiThread { tts.stop(); speaking = false; deaf(); hear(true) } }
         @JavascriptInterface fun run(type: String, value: String) { runOnUiThread { act(JSONObject().put("type", type).put("value", value)) } }
         @JavascriptInterface fun setVoice(on: Boolean) { voice = on }
+        @JavascriptInterface fun setLang(code: String) { runOnUiThread { lang = code; applyLang() } }
+        @JavascriptInterface fun feeds(city: String, l: String) { loadFeeds(city, l) }
+        @JavascriptInterface fun search(q: String, l: String) { thread {
+            runCatching { rss("https://news.google.com/rss/search?q=" + Uri.encode(q) + if (l == "uz-UZ") "&hl=uz&gl=UZ" else "&hl=ru&gl=UZ&ceid=UZ:ru") }
+                .onSuccess { a -> runOnUiThread { js("onFound", a.toString()) } }
+        } }
+        @JavascriptInterface fun open(url: String) { runOnUiThread { if (url.startsWith("https://")) openUrl(url) } }
+        @JavascriptInterface fun checkUpdate() { update() }
+        @JavascriptInterface fun releases() { runOnUiThread { openUrl("https://github.com/${BuildConfig.REPO}/releases/latest") } }
         @JavascriptInterface fun stop() { runOnUiThread { tts.stop(); quiet() } }
         @JavascriptInterface fun setAuto(on: Boolean) { runOnUiThread { auto = on; if (on) later(300) else deaf() } }
         @JavascriptInterface fun ask(q: String, context: String) { runOnUiThread { request(q, context) } }
@@ -123,6 +135,7 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
             getSystemService(ActivityManager::class.java).getMemoryInfo(m)
             val d = StatFs(filesDir.path)
             return JSONObject()
+                .put("ver", packageManager.getPackageInfo(packageName, 0).versionName)
                 .put("up", SystemClock.elapsedRealtime() / 3600000)
                 .put("ram", 100 - m.availMem * 100 / m.totalMem)
                 .put("disk", 100 - d.availableBytes * 100 / d.totalBytes)
@@ -153,8 +166,14 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
         thread {
             val result = runCatching {
                 val c = post(body, q)
-                val parts = JSONObject(c.inputStream.bufferedReader().readText()).getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
-                JSONObject((0 until parts.length()).map { parts.getJSONObject(it) }.filter { !it.optBoolean("thought") }.joinToString("") { it.optString("text") })
+                val top = JSONObject(c.inputStream.bufferedReader().readText()).getJSONArray("candidates").getJSONObject(0)
+                val parts = top.getJSONObject("content").getJSONArray("parts")
+                val text = (0 until parts.length()).map { parts.getJSONObject(it) }.filter { !it.optBoolean("thought") }.joinToString("") { it.optString("text") }
+                val o = runCatching { JSONObject(text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1)) }.getOrElse { JSONObject().put("say", text) }
+                val g = top.optJSONObject("groundingMetadata")?.optJSONArray("groundingChunks")
+                if (g != null) o.put("sources", (0 until g.length()).mapNotNull { g.getJSONObject(it).optJSONObject("web")?.optString("title") }.distinct().take(4).joinToString(", "))
+                if (!searched && Regex("найди|интернет|новост|qidir|internet|yangilik", RegexOption.IGNORE_CASE).containsMatchIn(q)) o.put("nosearch", true)
+                o
             }
             runOnUiThread {
                 thinking = false
@@ -163,7 +182,7 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
                     while (history.size > 12) history.removeAt(0)
                     js("onReply", r.toString())
                     speaking = true; js("ear", "speak")
-                    if (!voice || tts.speak(r.optString("say"), TextToSpeech.QUEUE_FLUSH, null, "a") != TextToSpeech.SUCCESS) quiet()
+                    if (!voice || !canSpeak || tts.speak(r.optString("say"), TextToSpeech.QUEUE_FLUSH, null, "a") != TextToSpeech.SUCCESS) quiet()
                     val html = r.optString("html")
                     if (html.isNotBlank()) show(html)
                     r.optJSONObject("action")?.let { act(it) }
@@ -174,8 +193,8 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
 
     private fun post(body: JSONObject, q: String): HttpURLConnection {
         fun has(r: String) = Regex(r, RegexOption.IGNORE_CASE).containsMatchIn(q)
-        val fresh = has("новост|погод|курс|сейчас|найди|последн")
-        val heavy = fresh || has("интерфейс|создай|сделай|код|объясни")
+        val fresh = has("новост|погод|курс|сейчас|найди|последн|сегодня|интернет|yangilik|ob-havo|hozir|qidir|bugun|internet")
+        val heavy = fresh || has("интерфейс|создай|сделай|код|объясни|yarat|tushuntir|kalkulyator")
         val models = listOf("gemini-flash-latest", "gemini-3.5-flash-lite")
         var fail = ""
         for ((i, m) in models.withIndex()) {
@@ -187,7 +206,7 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
                 c.setRequestProperty("x-goog-api-key", prefs.getString("key", ""))
                 c.outputStream.use { it.write(body.toString().toByteArray()) }
                 val code = c.responseCode
-                if (code == 200) return c
+                if (code == 200) { searched = fresh && i == 0; return c }
                 fail = "Server xatosi $code: " + if (code == 429) "limit tugadi" else if (code >= 500) "Google serveri band" else c.errorStream?.bufferedReader()?.readText()?.let { t -> runCatching { JSONObject(t).getJSONObject("error").getString("message").take(200) }.getOrNull() } ?: "so'rov rad etildi"
                 if (code == 401) break
             } catch (e: java.io.IOException) { fail = "Javob kechikdi yoki internet uzildi" }
@@ -234,6 +253,47 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
         } catch (e: Exception) { js("onError", "Bajarib bo'lmadi") }
     }
 
+    private fun applyLang() { canSpeak = tts.setLanguage(Locale.forLanguageTag(lang)) >= TextToSpeech.LANG_AVAILABLE }
+
+    private fun connect(url: String) = URL(url).openConnection().apply {
+        connectTimeout = 8000; readTimeout = 12000; setRequestProperty("User-Agent", "Mozilla/5.0 Jarvis")
+    }.getInputStream()
+
+    private fun rss(url: String): JSONArray {
+        val out = JSONArray()
+        connect(url).use { input ->
+            val p = android.util.Xml.newPullParser(); p.setInput(input, null)
+            var inside = false; var title = ""; var link = ""
+            while (out.length() < 6 && p.next() != XmlPullParser.END_DOCUMENT) {
+                if (p.eventType == XmlPullParser.START_TAG) {
+                    if (p.name == "item") inside = true
+                    else if (inside && p.name == "title") title = p.nextText()
+                    else if (inside && p.name == "link") link = p.nextText()
+                } else if (p.eventType == XmlPullParser.END_TAG && p.name == "item") {
+                    inside = false; out.put(JSONObject().put("t", title).put("u", link.trim()))
+                }
+            }
+        }
+        return out
+    }
+
+    private fun get(url: String) = JSONObject(connect(url).bufferedReader().use { it.readText() })
+
+    private fun loadFeeds(city: String, l: String) {
+        thread {
+            runCatching {
+                val g = get("https://geocoding-api.open-meteo.com/v1/search?count=1&name=" + Uri.encode(city)).getJSONArray("results").getJSONObject(0)
+                get("https://api.open-meteo.com/v1/forecast?latitude=${g.getDouble("latitude")}&longitude=${g.getDouble("longitude")}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code").getJSONObject("current")
+            }.onSuccess { w -> runOnUiThread { js("onWeather", w.toString()) } }
+             .onFailure { runOnUiThread { js("onWeather", "{}") } }
+        }
+        thread {
+            runCatching { rss("https://www.gazeta.uz/" + (if (l == "uz-UZ") "uz" else "ru") + "/rss/") }
+                .onSuccess { a -> runOnUiThread { js("onNews", a.toString()) } }
+                .onFailure { runOnUiThread { js("onNews", "[]") } }
+        }
+    }
+
     private fun act(a: JSONObject) {
         device(a.optString("type"), a.optString("value"))
         if (a.optString("type") == "alarm") {
@@ -252,12 +312,7 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
             val j = JSONObject(URL("https://api.github.com/repos/${BuildConfig.REPO}/releases/latest").readText())
             val v = j.getString("tag_name").removePrefix("v").toLong()
             if (v <= packageManager.getPackageInfo(packageName, 0).longVersionCode) return@runCatching
-            val page = Uri.parse("https://github.com/${BuildConfig.REPO}/releases/latest")
-            runOnUiThread {
-                AlertDialog.Builder(this).setTitle("Yangi versiya bor")
-                    .setPositiveButton("Ochish") { _, _ -> launch(Intent(Intent.ACTION_VIEW, page)) }
-                    .setNegativeButton("Keyin", null).show()
-            }
+            runOnUiThread { js("onUpdate", v.toString()) }
         }
     }
 }

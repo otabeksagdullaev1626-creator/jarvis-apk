@@ -18,6 +18,12 @@ header{border-bottom:2px solid #1ea7e0;box-shadow:0 8px 16px -10px #2fd2ff;paddi
 #orb{width:100%;max-width:340px;height:250px;border:0 !important;border-radius:0;background:none;box-shadow:none;animation:none;padding:0;margin:0}
 #wave{width:100%;height:46px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}.grid button{margin:0;font-size:13px}
 #kill{background:#8d1020;border-color:#ff4658;box-shadow:0 0 14px #ff465877;font-weight:bold}
+body{display:flex !important;flex-direction:column;height:100vh !important;background:radial-gradient(circle at 50% 45%,#04305c,#01060f 60%) !important}
+#tk{color:#7fe6ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-bottom:1px dashed #1ea7e0;padding-bottom:4px;flex:none}
+#stage{flex:1;min-height:0;display:flex}.page{display:none;flex:1;min-height:0;overflow:auto;flex-direction:column;gap:10px;width:100%;max-width:900px;margin:auto}.page.on{display:flex}.page>.col{flex:1;min-height:0;overflow:auto}#gauges{position:fixed;left:14px;top:130px;flex-direction:column}#wrap{flex:none}#wave{height:28px !important}#kill,#q{flex:none;margin:0}.page section{padding:18px;font-size:18px}.page>section .grid button{font-size:17px;padding:18px}
+#dock{display:flex;justify-content:space-around;flex:none}#dock button{width:74px;height:74px;border-radius:50%;margin:0;padding:0;font-size:24px;border:3px double #1ec8ff;background:radial-gradient(#0a4a78,#021224 70%);box-shadow:0 0 12px #1ec8ff66}#dock small{display:block;font-size:10px}#dock .on{box-shadow:0 0 26px #5fe6ff;background:#0d6ea8}
+#gauges{display:flex;justify-content:center;gap:24px}.g{width:78px;height:78px;border-radius:50%;background:conic-gradient(#2fd2ff calc(var(--v)*1%),#0b2b42 0);display:grid;place-items:center;font-size:11px;text-align:center}.g span{width:64px;height:64px;border-radius:50%;background:#020d1c;display:grid;place-content:center}
+#orb{height:170px !important}#globe{height:170px;width:auto}#log{min-height:80px}
 </style>
 <header><b>JARVIS</b><small id="ver"></small><button id="up" onclick="A.releases()" hidden style="width:auto;margin:0"></button><span id="clock"></span></header>
 <div class="col"><section><h2>OB-HAVO</h2><input type="text" id="city"><div id="weather">…</div></section>
@@ -25,7 +31,7 @@ header{border-bottom:2px solid #1ea7e0;box-shadow:0 8px 16px -10px #2fd2ff;paddi
 <section><h2>SOZLAMALAR</h2><label><input type="checkbox" id="auto"> Avto tinglash</label><label><input type="checkbox" id="voice" checked onchange="A.setVoice(this.checked)"> Ovozli javob</label><label><input type="checkbox" id="wake"> Faqat «Джарвис» desam</label><select id="lang"><option value="ru-RU">Русский</option><option value="uz-UZ">O‘zbekcha</option></select><select id="mode"><option value="">Suhbatdosh</option><option value="Ты эксперт-программист.">Kodchi</option><option value="Переводи между узбекским, русским и английским.">Tarjimon</option></select><button onclick="A.setKey()">API kalit</button></section></div>
 <div class="col"><div id="wrap"><button id="orb" onclick="A.listen()" aria-label="Gapirish"><canvas id="globe" width="340" height="250"></canvas></button><div id="st"></div><canvas id="wave" width="500" height="46"></canvas></div><div id="log"></div><input type="text" id="q" placeholder="Yozing va Enter bosing"><button id="kill" onclick="kill()">HAMMASINI TO‘XTATISH</button></div>
 <div class="col"><section><h2>QURILMA</h2><div class="grid"><button onclick="A.run('torch','on')">Chiroq yoqish</button><button onclick="A.run('torch','off')">Chiroq o‘chirish</button><button onclick="A.run('volume','up')">Ovoz +</button><button onclick="A.run('volume','down')">Ovoz −</button><button onclick="A.run('timer','300')">Taymer 5 daq</button><button onclick="A.run('settings','wifi')">Wi-Fi</button><button onclick="A.run('settings','bluetooth')">Bluetooth</button><button onclick="A.run('settings','display')">Ekran</button></div></section>
-<section><h2>QIDIRUV (avval so‘zni yozing)</h2><div class="grid"><button onclick="deep()">Internet</button><button onclick="use('search')">Google</button><button onclick="use('youtube')">YouTube</button><button onclick="use('maps')">Xarita</button><button onclick="use('dial')">Qo‘ng‘iroq</button></div></section>
+<section><h2>QIDIRUV</h2><input type="text" id="sq" placeholder="Nimani qidiramiz?"><div class="grid"><button onclick="deep()">Internet</button><button onclick="use('search')">Google</button><button onclick="use('youtube')">YouTube</button><button onclick="use('maps')">Xarita</button><button onclick="use('dial')">Qo‘ng‘iroq</button></div></section>
 <section><button onclick="send('Какая сегодня погода? Если не знаешь город, спроси.')">Ob-havo</button><button onclick="scan()">Tizim tahlili</button><button onclick="send('Дай краткую сводку моих задач на сегодня')">Kunlik xulosa</button><button onclick="send('Какие главные новости сегодня?')">Yangiliklar</button><button onclick="send('Создай интерфейс калькулятора')">Kalkulyator</button><button onclick="A.calendar()">Taqvim</button></section>
 <section><h2>VAZIFALAR</h2><input type="text" id="t" placeholder="Yangi vazifa"><ul id="tasks"></ul></section><section><h2>XOTIRA</h2><ul id="mem"></ul></section></div>
 <script>
@@ -47,7 +53,7 @@ $('auto').onchange=e=>{localStorage.auto=e.target.checked?'1':'0';A.setAuto(e.ta
 $('wake').onchange=e=>localStorage.wake=e.target.checked?'1':'0';
 function tick(){$('clock').textContent=new Date().toLocaleString('ru-RU');const s=JSON.parse(A.stats());$('stats').innerHTML=[['Xotira',s.ram],['Disk',s.disk],['Batareya',s.bat]].map(([n,v])=>`${n}: ${v}%<progress max="100" value="${v}"></progress>`).join('<br>')+`<br>Internet: ${s.net?'bor':'yo‘q'}`}
 A.setAuto($('auto').checked);
-function use(t){const v=$('q').value.trim();if(!v){$('q').focus();$('st').textContent='Avval so‘zni yozing';return}A.run(t,v);$('q').value=''}
+function use(t){const v=$('sq').value.trim();if(!v){$('sq').focus();$('st').textContent='Avval so‘zni yozing';return}A.run(t,v);$('sq').value=''}
 function kill(){$('auto').checked=false;localStorage.auto='0';A.setAuto(false);A.stop()}
 function list(id,j){const a=JSON.parse(j);$(id).replaceChildren(...a.map(n=>{const d=document.createElement('p');d.textContent='• '+n.t;d.style.margin='0 0 8px';d.onclick=()=>A.open(n.u);return d}));if(!a.length)$(id).textContent='Yuklanmadi'}
 function onNews(j){list('news',j)}
@@ -55,11 +61,24 @@ function onFound(j){const d=document.createElement('div');d.className='m';d.id='
 function onWeather(j){const w=JSON.parse(j),c=w.weather_code;$('weather').textContent=c===undefined?'Yuklanmadi':`${Math.round(w.temperature_2m)}°C, ${c==0?'ochiq':c<4?'bulutli':c<50?'tuman':c<70?'yomg‘ir':c<80?'qor':c<85?'jala':c<90?'qor':'momaqaldiroq'}. Namlik ${w.relative_humidity_2m}%, shamol ${w.wind_speed_10m} km/soat`}
 function feeds(){A.feeds($('city').value,$('lang').value);$('ver').textContent='v'+JSON.parse(A.stats()).ver}
 function onUpdate(v){$('up').hidden=false;$('up').textContent='Yangi versiya '+v+' - yuklash'}
-function deep(){const v=$('q').value.trim();if(!v){$('q').focus();$('st').textContent='Avval so‘zni yozing';return}if(send(($('lang').value=='uz-UZ'?'Internetdan qidir: ':'Найди в интернете: ')+v)){A.search(v,$('lang').value);$('q').value=''}}
+function deep(){const v=$('sq').value.trim();if(!v){$('sq').focus();$('st').textContent='Avval so‘zni yozing';return}if(send(($('lang').value=='uz-UZ'?'Internetdan qidir: ':'Найди в интернете: ')+v)){A.search(v,$('lang').value);$('sq').value=''}}
 $('city').value=localStorage.city||'Toshkent';$('lang').value=localStorage.lang||'ru-RU';
 $('city').onchange=e=>{localStorage.city=e.target.value;feeds()};
 $('lang').onchange=e=>{localStorage.lang=e.target.value;A.setLang(e.target.value);feeds()};
-A.setLang($('lang').value);feeds();A.checkUpdate();setInterval(feeds,900000);setInterval(()=>A.checkUpdate(),3600000);
+const col=[...document.querySelectorAll('.col')],sec=[...document.querySelectorAll('.col>section')];
+const stage=document.createElement('main'),dock=document.createElement('nav'),tk=document.createElement('div');stage.id='stage';dock.id='dock';tk.id='tk';
+const pages=[['🏠','Bosh',[col[1]]],['📰','Yangilik',[sec[1]]],['⛅','Ob-havo',[sec[0]]],['🔎','Qidiruv',[sec[5]]],['🎛','Qurilma',[sec[4],sec[6]]],['✅','Vazifa',[sec[7],sec[8]]],['📊','Tizim',[sec[2]]],['⚙','Sozlama',[sec[3]]]];
+pages.forEach(([i,n,els],k)=>{const d=document.createElement('div');d.className='page';d.append(...els);stage.append(d);const b=document.createElement('button');b.innerHTML=i+'<small>'+n+'</small>';b.onclick=()=>go(k);dock.append(b)});
+col[0].remove();col[2].remove();document.querySelector('header').after(tk,stage,dock);
+function go(k){[...stage.children].forEach((e,i)=>e.classList.toggle('on',i==k));[...dock.children].forEach((e,i)=>e.classList.toggle('on',i==k))}
+const gz=document.createElement('div');gz.id='gauges';$('wrap').prepend(gz);
+function gauges(){const s=JSON.parse(A.stats());gz.innerHTML=[['Xotira',s.ram],['Disk',s.disk],['Quvvat',s.bat]].map(([n,v])=>`<div class="g" style="--v:${v}"><span>${v}%<br>${n}</span></div>`).join('')}
+function ticker(){const n=$('news').querySelector('p');tk.textContent=$('weather').textContent+'   |   '+(n?n.textContent:'')}
+const ow=onWeather,on=onNews,os=send;onWeather=j=>{ow(j);ticker()};onNews=j=>{on(j);ticker()};send=q=>{const ok=os(q);if(ok)go(0);return ok};
+const lb=document.createElement('button');lb.style.cssText='width:auto;margin:0';const lt=()=>lb.textContent='Til: '+($('lang').value=='uz-UZ'?'O‘zbekcha':'Русский');
+lb.onclick=()=>{$('lang').value=$('lang').value=='uz-UZ'?'ru-RU':'uz-UZ';$('lang').onchange({target:$('lang')});lt()};document.querySelector('header').insertBefore(lb,$('clock'));
+go(0);gauges();setInterval(gauges,5000);
+lt();A.setLang($('lang').value);feeds();A.checkUpdate();setInterval(feeds,900000);setInterval(()=>A.checkUpdate(),3600000);
 function scan(){const s=JSON.parse(A.stats());add(`Tizim tahlili\nOperativ xotira: ${s.ram}%\nDisk: ${s.disk}%\nBatareya: ${s.bat}%\nInternet: ${s.net?'bor':'yo‘q'}\nOxirgi yoqilgandan beri: ${s.up} soat`)}
 const g=$('globe').getContext('2d'),w=$('wave').getContext('2d');let f=0;
 function paint(){f++;const m=$('orb').className,k=m=='speak'?3:m=='think'?2.5:m=='listen'?1.8:1,a=f*.012*k;g.clearRect(0,0,340,250);g.shadowBlur=8;g.shadowColor='#2fd2ff';

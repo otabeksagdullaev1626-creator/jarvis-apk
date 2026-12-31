@@ -37,7 +37,7 @@ action: {"type":"open","app":"название"} или {"type":"alarm","hour":7
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 32, 32, 32); setBackgroundColor(0xFF10233F.toInt()); fitsSystemWindows = true }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 32, 32, 32); setBackgroundColor(0xFF10233F.toInt()); setOnApplyWindowInsetsListener { v, i -> v.setPadding(32, i.systemWindowInsetTop + 32, 32, i.systemWindowInsetBottom + 32); i } }
         log = TextView(this).apply { textSize = 20f; setTextColor(-1); text = "Gapiring yoki yozing." }
         val scroll = ScrollView(this).apply { addView(log) }
         web = WebView(this).apply { settings.javaScriptEnabled = true; settings.blockNetworkLoads = true; visibility = View.GONE }
@@ -94,12 +94,7 @@ action: {"type":"open","app":"название"} или {"type":"alarm","hour":7
             .put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
         thread {
             val result = runCatching {
-                val c = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent").openConnection() as HttpURLConnection
-                c.connectTimeout = 15000; c.readTimeout = 120000; c.doOutput = true
-                c.setRequestProperty("Content-Type", "application/json")
-                c.setRequestProperty("x-goog-api-key", prefs.getString("key", ""))
-                c.outputStream.use { it.write(body.toString().toByteArray()) }
-                if (c.responseCode != 200) error("Server xatosi ${c.responseCode}" + if (c.responseCode == 429) ": limit tugadi, birozdan keyin urining" else ": API kalitni tekshiring")
+                val c = send(body.toString())
                 val parts = JSONObject(c.inputStream.bufferedReader().readText()).getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
                 JSONObject((0 until parts.length()).map { parts.getJSONObject(it) }.filter { !it.optBoolean("thought") }.joinToString("") { it.optString("text") })
             }
@@ -117,6 +112,22 @@ action: {"type":"open","app":"название"} или {"type":"alarm","hour":7
             }
         }
         return true
+    }
+
+    private fun send(body: String): HttpURLConnection {
+        var code = 0
+        for ((i, m) in listOf("gemini-flash-latest", "gemini-flash-latest", "gemini-3.5-flash-lite").withIndex()) {
+            if (i > 0) Thread.sleep(2000)
+            val c = URL("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent").openConnection() as HttpURLConnection
+            c.connectTimeout = 15000; c.readTimeout = 120000; c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json")
+            c.setRequestProperty("x-goog-api-key", prefs.getString("key", ""))
+            c.outputStream.use { it.write(body.toByteArray()) }
+            code = c.responseCode
+            if (code == 200) return c
+            if (code != 429 && code < 500) break
+        }
+        error("Server xatosi $code: " + if (code == 429) "limit tugadi, keyinroq urining" else if (code >= 500) "Google serveri band, keyinroq urining" else "API kalitni tekshiring")
     }
 
     private fun act(a: JSONObject) {

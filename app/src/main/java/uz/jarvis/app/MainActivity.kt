@@ -9,6 +9,7 @@ import android.hardware.biometrics.BiometricPrompt
 import android.view.View
 import android.widget.Button
 import androidx.activity.ComponentActivity
+import androidx.camera.view.PreviewView
 import android.os.*
 import android.provider.AlarmClock
 import android.provider.Settings
@@ -37,8 +38,11 @@ class MainActivity : ComponentActivity() {
     private var prompting = false
     private var leftAt = 0L
     private var gestOn = true
+    private lateinit var preview: PreviewView
     private lateinit var enter: Button
-    private val gestures by lazy { Gestures(this, ::gesture) { runOnUiThread { js("onError", it) } } }
+    private val gestures by lazy {
+        Gestures(this, ::gesture, { m -> runOnUiThread { js("onError", m) } }) { x, y, p, w, h -> web.evaluateJavascript("window.hand&&hand($x,$y,$p,$w,$h)", null) }
+    }
     private lateinit var web: WebView
     private lateinit var tts: TextToSpeech
     private val history = mutableListOf<JSONObject>()
@@ -65,7 +69,7 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
         super.onCreate(b)
         web = WebView(this).apply {
             settings.javaScriptEnabled = true; settings.domStorageEnabled = true; settings.blockNetworkLoads = true
-            setBackgroundColor(0xFF030A14.toInt())
+            setBackgroundColor(0)
             addJavascriptInterface(Bridge(), "A")
             loadUrl("file:///android_asset/ui.html")
         }
@@ -76,6 +80,8 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
         enter = Button(this).apply { text = "Jarvis qulflangan. Kirish uchun bosing"; setOnClickListener { lock() } }
         root.addView(enter, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER))
         web.visibility = View.INVISIBLE
+        preview = PreviewView(this).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE; visibility = View.GONE }
+        root.addView(preview, 0)
         setContentView(root)
         tts = TextToSpeech(this) { if (it == TextToSpeech.SUCCESS) applyLang() }
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -102,7 +108,8 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
         if (prompting) return
         prompting = true
         web.visibility = View.INVISIBLE; enter.visibility = View.VISIBLE
-        deaf(); tts.stop(); gestures.stop()
+        deaf(); tts.stop(); ar(false)
+        gestures.stop()
         BiometricPrompt.Builder(this).setTitle("Jarvis").setSubtitle("Yuzingiz yoki ekran qulfi bilan tasdiqlang")
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
             .build().authenticate(CancellationSignal(), mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
@@ -119,8 +126,16 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
             })
     }
 
+    private fun ar(on: Boolean) {
+        gestures.stop()
+        gestures.view = if (on) preview else null
+        preview.visibility = if (on) View.VISIBLE else View.GONE
+        js("arState", if (on) "1" else "")
+        eye()
+    }
+
     private fun eye() {
-        if (active && unlocked && gestOn && checkSelfPermission(android.Manifest.permission.CAMERA) == 0) gestures.start()
+        if (active && unlocked && (gestOn || gestures.view != null) && checkSelfPermission(android.Manifest.permission.CAMERA) == 0) gestures.start()
     }
 
     private fun gesture(g: String) {
@@ -176,7 +191,8 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
         @JavascriptInterface fun open(url: String) { runOnUiThread { if (url.startsWith("https://")) openUrl(url) } }
         @JavascriptInterface fun checkUpdate() { update() }
         @JavascriptInterface fun releases() { runOnUiThread { openUrl("https://github.com/${BuildConfig.REPO}/releases/latest") } }
-        @JavascriptInterface fun setGestures(on: Boolean) { runOnUiThread { gestOn = on; if (on) eye() else gestures.stop() } }
+        @JavascriptInterface fun setGestures(on: Boolean) { runOnUiThread { gestOn = on; if (on) eye() else if (gestures.view == null) gestures.stop() } }
+        @JavascriptInterface fun setAr(on: Boolean) { runOnUiThread { ar(on) } }
         @JavascriptInterface fun stop() { runOnUiThread { tts.stop(); quiet() } }
         @JavascriptInterface fun setAuto(on: Boolean) { runOnUiThread { auto = on; if (on) later(300) else deaf() } }
         @JavascriptInterface fun ask(q: String, context: String) { runOnUiThread { request(q, context) } }

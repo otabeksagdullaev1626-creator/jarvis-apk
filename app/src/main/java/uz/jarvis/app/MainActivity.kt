@@ -4,6 +4,11 @@ import android.app.*
 import android.content.*
 import android.net.ConnectivityManager
 import android.net.Uri
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.view.View
+import android.widget.Button
+import androidx.activity.ComponentActivity
 import android.os.*
 import android.provider.AlarmClock
 import android.provider.Settings
@@ -27,7 +32,13 @@ import java.net.URL
 import java.util.Locale
 import kotlin.concurrent.thread
 
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
+    private var unlocked = false
+    private var prompting = false
+    private var leftAt = 0L
+    private var gestOn = true
+    private lateinit var enter: Button
+    private val gestures by lazy { Gestures(this, ::gesture) { runOnUiThread { js("onError", it) } } }
     private lateinit var web: WebView
     private lateinit var tts: TextToSpeech
     private val history = mutableListOf<JSONObject>()
@@ -62,6 +73,9 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
             setBackgroundColor(0xFF030A14.toInt()); addView(web)
             setOnApplyWindowInsetsListener { v, i -> v.setPadding(i.systemWindowInsetLeft, i.systemWindowInsetTop, i.systemWindowInsetRight, i.systemWindowInsetBottom); i }
         }
+        enter = Button(this).apply { text = "Jarvis qulflangan. Kirish uchun bosing"; setOnClickListener { lock() } }
+        root.addView(enter, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER))
+        web.visibility = View.INVISIBLE
         setContentView(root)
         tts = TextToSpeech(this) { if (it == TextToSpeech.SUCCESS) applyLang() }
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -71,21 +85,58 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
             override fun onError(id: String?) = runOnUiThread { quiet() }
         })
         if (SpeechRecognizer.isRecognitionAvailable(this)) ear = SpeechRecognizer.createSpeechRecognizer(this).apply { setRecognitionListener(listener) }
-        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0) requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 2)
         if (prefs.getString("key", "").isNullOrEmpty()) askKey()
     }
 
     override fun onDestroy() { handler.removeCallbacks(again); ear?.destroy(); tts.shutdown(); super.onDestroy() }
-    override fun onResume() { super.onResume(); active = true; later(800) }
-    override fun onPause() { active = false; deaf(); super.onPause() }
-    override fun onRequestPermissionsResult(c: Int, p: Array<String>, g: IntArray) { later(300) }
+    override fun onResume() { super.onResume(); active = true; later(800); eye() }
+    override fun onPause() { active = false; deaf(); gestures.stop(); super.onPause() }
+    override fun onStart() {
+        super.onStart()
+        if (unlocked && SystemClock.elapsedRealtime() - leftAt > 30000) unlocked = false
+        if (!unlocked) lock()
+    }
+    override fun onStop() { if (unlocked) leftAt = SystemClock.elapsedRealtime(); super.onStop() }
+
+    private fun lock() {
+        if (prompting) return
+        prompting = true
+        web.visibility = View.INVISIBLE; enter.visibility = View.VISIBLE
+        deaf(); tts.stop(); gestures.stop()
+        BiometricPrompt.Builder(this).setTitle("Jarvis").setSubtitle("Yuzingiz yoki ekran qulfi bilan tasdiqlang")
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+            .build().authenticate(CancellationSignal(), mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
+                    prompting = false; unlocked = true
+                    web.visibility = View.VISIBLE; enter.visibility = View.GONE
+                    val need = arrayOf(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.CAMERA).filter { checkSelfPermission(it) != 0 }
+                    if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 2)
+                    later(500); eye()
+                }
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                    prompting = false; enter.text = "$errString\nQayta urinish uchun bosing"
+                }
+            })
+    }
+
+    private fun eye() {
+        if (active && unlocked && gestOn && checkSelfPermission(android.Manifest.permission.CAMERA) == 0) gestures.start()
+    }
+
+    private fun gesture(g: String) {
+        if (!unlocked) return
+        if (g == "Open_Palm") { tts.stop(); quiet() }
+        if (g == "Thumb_Up") { tts.stop(); speaking = false; deaf(); hear(true) }
+        js("gesture", g)
+    }
+    override fun onRequestPermissionsResult(c: Int, p: Array<String>, g: IntArray) { super.onRequestPermissionsResult(c, p, g); later(300); eye() }
 
     private fun later(ms: Long) { handler.removeCallbacks(again); handler.postDelayed(again, ms) }
     private fun deaf() { handler.removeCallbacks(again); ear?.cancel(); hearing = false; js("ear", "off") }
     private fun quiet() { speaking = false; js("ear", "off"); later(500) }
 
     private fun hear(force: Boolean) {
-        if (!active || thinking || speaking || hearing || (!auto && !force)) return
+        if (!active || !unlocked || thinking || speaking || hearing || (!auto && !force)) return
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0) return
         val e = ear ?: return js("onError", "Ovozni tanish xizmati topilmadi")
         hearing = true; js("ear", "listen")
@@ -125,6 +176,7 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
         @JavascriptInterface fun open(url: String) { runOnUiThread { if (url.startsWith("https://")) openUrl(url) } }
         @JavascriptInterface fun checkUpdate() { update() }
         @JavascriptInterface fun releases() { runOnUiThread { openUrl("https://github.com/${BuildConfig.REPO}/releases/latest") } }
+        @JavascriptInterface fun setGestures(on: Boolean) { runOnUiThread { gestOn = on; if (on) eye() else gestures.stop() } }
         @JavascriptInterface fun stop() { runOnUiThread { tts.stop(); quiet() } }
         @JavascriptInterface fun setAuto(on: Boolean) { runOnUiThread { auto = on; if (on) later(300) else deaf() } }
         @JavascriptInterface fun ask(q: String, context: String) { runOnUiThread { request(q, context) } }

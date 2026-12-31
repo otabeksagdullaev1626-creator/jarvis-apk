@@ -34,15 +34,6 @@ html: если просят интерфейс или инструмент, да
 action: {"type":"open","app":"название"} или {"type":"alarm","hour":7,"minute":0}, иначе null.
 Не говори, что сделал то, чего нет в этих действиях."""
 
-    private val done = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) {
-            if (i.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -2) != downloadId) return
-            val uri = getSystemService(DownloadManager::class.java).getUriForDownloadedFile(downloadId) ?: return
-            startActivity(Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-        }
-    }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -62,13 +53,11 @@ action: {"type":"open","app":"название"} или {"type":"alarm","hour":7
         root.addView(input); root.addView(mic, LinearLayout.LayoutParams(-1, 160)); root.addView(key)
         setContentView(root)
         tts = TextToSpeech(this) { if (it == TextToSpeech.SUCCESS) tts.language = Locale("ru", "RU") }
-        val f = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(done, f, RECEIVER_EXPORTED) else registerReceiver(done, f)
         if (prefs.getString("key", "").isNullOrEmpty()) askKey()
         update()
     }
 
-    override fun onDestroy() { unregisterReceiver(done); tts.shutdown(); super.onDestroy() }
+    override fun onDestroy() { tts.shutdown(); super.onDestroy() }
 
     private fun askKey() {
         val e = EditText(this)
@@ -149,12 +138,11 @@ action: {"type":"open","app":"название"} или {"type":"alarm","hour":7
             val j = JSONObject(URL("https://api.github.com/repos/${BuildConfig.REPO}/releases/latest").readText())
             val v = j.getString("tag_name").removePrefix("v").toLong()
             if (v <= packageManager.getPackageInfo(packageName, 0).longVersionCode) return@runCatching
-            val url = j.getJSONArray("assets").getJSONObject(0).getString("browser_download_url")
+            val page = Uri.parse("https://github.com/${BuildConfig.REPO}/releases/latest")
             runOnUiThread {
-                add("Yangi versiya yuklanyapti…")
-                downloadId = getSystemService(DownloadManager::class.java).enqueue(DownloadManager.Request(Uri.parse(url))
-                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                    .setDestinationInExternalFilesDir(this, null, "jarvis-$v.apk"))
+                AlertDialog.Builder(this).setTitle("Yangi versiya bor")
+                    .setPositiveButton("Ochish") { _, _ -> startActivity(Intent(Intent.ACTION_VIEW, page)) }
+                    .setNegativeButton("Keyin", null).show()
             }
         }
     }

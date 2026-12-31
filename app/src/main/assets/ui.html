@@ -12,12 +12,20 @@ label{display:block;margin:8px 0}progress{width:100%;height:5px;accent-color:#4f
 .m{padding:10px 14px;border-radius:14px;max-width:85%;white-space:pre-wrap;background:#0b2b42;align-self:flex-start}.me{background:#12617f;align-self:flex-end}.err{background:#5a2030}
 li{display:flex;justify-content:space-between;margin-bottom:6px}ul{padding:0}li button{width:auto;padding:0 8px;margin:0}
 @media(max-width:800px){body{height:auto;grid-template:none/1fr}#log{height:300px;flex:none}}
+body{background:linear-gradient(#1fb8ff12 1px,transparent 1px) 0 0/34px 34px,linear-gradient(90deg,#1fb8ff12 1px,transparent 1px) 0 0/34px 34px,radial-gradient(circle at 50% 38%,#0a5c9a,transparent 45%),#020812 !important}
+section{background:#04182dd9;border:1px solid #1ea7e0;border-radius:4px 18px;box-shadow:0 0 14px #0c8fd055,inset 0 0 22px #0c8fd033}
+header{border-bottom:2px solid #1ea7e0;box-shadow:0 8px 16px -10px #2fd2ff;padding-bottom:6px}b{text-shadow:0 0 14px #2fd2ff}
+#orb{width:100%;max-width:340px;height:250px;border:0 !important;border-radius:0;background:none;box-shadow:none;animation:none;padding:0;margin:0}
+#wave{width:100%;height:46px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}.grid button{margin:0;font-size:13px}
+#kill{background:#8d1020;border-color:#ff4658;box-shadow:0 0 14px #ff465877;font-weight:bold}
 </style>
 <header><b>JARVIS</b><span id="clock"></span></header>
 <div class="col"><section><h2>TIZIM</h2><div id="stats"></div></section>
-<section><h2>SOZLAMALAR</h2><label><input type="checkbox" id="auto"> Avto tinglash</label><label><input type="checkbox" id="wake"> Faqat «Джарвис» desam</label><select id="mode"><option value="">Suhbatdosh</option><option value="Ты эксперт-программист.">Kodchi</option><option value="Переводи между узбекским, русским и английским.">Tarjimon</option></select><button onclick="A.setKey()">API kalit</button></section></div>
-<div class="col"><div id="wrap"><button id="orb" onclick="A.listen()" aria-label="Gapirish"></button><div id="st"></div></div><div id="log"></div><input type="text" id="q" placeholder="Yozing va Enter bosing"><button onclick="A.stop()">Ovozni to‘xtatish</button></div>
-<div class="col"><section><button onclick="send('Дай краткую сводку моих задач на сегодня')">Kunlik xulosa</button><button onclick="send('Какие главные новости сегодня?')">Yangiliklar</button><button onclick="send('Создай интерфейс калькулятора')">Kalkulyator</button><button onclick="A.calendar()">Taqvim</button></section>
+<section><h2>SOZLAMALAR</h2><label><input type="checkbox" id="auto"> Avto tinglash</label><label><input type="checkbox" id="voice" checked onchange="A.setVoice(this.checked)"> Ovozli javob</label><label><input type="checkbox" id="wake"> Faqat «Джарвис» desam</label><select id="mode"><option value="">Suhbatdosh</option><option value="Ты эксперт-программист.">Kodchi</option><option value="Переводи между узбекским, русским и английским.">Tarjimon</option></select><button onclick="A.setKey()">API kalit</button></section></div>
+<div class="col"><div id="wrap"><button id="orb" onclick="A.listen()" aria-label="Gapirish"><canvas id="globe" width="340" height="250"></canvas></button><div id="st"></div><canvas id="wave" width="500" height="46"></canvas></div><div id="log"></div><input type="text" id="q" placeholder="Yozing va Enter bosing"><button id="kill" onclick="kill()">⏻ HAMMASINI TO‘XTATISH</button></div>
+<div class="col"><section><h2>QURILMA</h2><div class="grid"><button onclick="A.run('torch','on')">Chiroq yoqish</button><button onclick="A.run('torch','off')">Chiroq o‘chirish</button><button onclick="A.run('volume','up')">Ovoz +</button><button onclick="A.run('volume','down')">Ovoz −</button><button onclick="A.run('timer','300')">Taymer 5 daq</button><button onclick="A.run('settings','wifi')">Wi-Fi</button><button onclick="A.run('settings','bluetooth')">Bluetooth</button><button onclick="A.run('settings','display')">Ekran</button></div></section>
+<section><h2>QIDIRUV (avval so‘zni yozing)</h2><div class="grid"><button onclick="use('search')">Google</button><button onclick="use('youtube')">YouTube</button><button onclick="use('maps')">Xarita</button><button onclick="use('dial')">Qo‘ng‘iroq</button></div></section>
+<section><button onclick="send('Какая сегодня погода? Если не знаешь город, спроси.')">Ob-havo</button><button onclick="scan()">Tizim tahlili</button><button onclick="send('Дай краткую сводку моих задач на сегодня')">Kunlik xulosa</button><button onclick="send('Какие главные новости сегодня?')">Yangiliklar</button><button onclick="send('Создай интерфейс калькулятора')">Kalkulyator</button><button onclick="A.calendar()">Taqvim</button></section>
 <section><h2>VAZIFALAR</h2><input type="text" id="t" placeholder="Yangi vazifa"><ul id="tasks"></ul></section><section><h2>XOTIRA</h2><ul id="mem"></ul></section></div>
 <script>
 const $=i=>document.getElementById(i),load=k=>{try{return JSON.parse(localStorage[k])}catch(e){return[]}};
@@ -27,7 +35,7 @@ function add(t,c){const d=document.createElement('div');d.className='m '+(c||'')
 function orb(c,t){$('orb').className=c;$('st').textContent=t}
 function ear(s){if(busy)return;s=='listen'?orb(s,'Tinglayapman…'):s=='speak'?orb(s,'Gapiryapman…'):orb('','Orbni bosib gapiring')}
 function partial(t){if(t)$('st').textContent=t}
-function heard(t){if(t&&(!$('wake').checked||/джарвис|jarvis/i.test(t)))send(t)}
+let until=0;function heard(t){if(!t)return;const w=/джарвис|jarvis/i;if($('wake').checked&&!w.test(t)&&Date.now()>until)return;if(!t.replace(w,'').replace(/[\s,.!?]/g,'')){until=Date.now()+15000;add('Слушаю вас.');return}until=0;send(t)}
 function send(q){if(busy||!q)return false;busy=true;orb('think','O‘ylayapman…');add(q,'me');A.ask(q,$('mode').value+'\nЗадачи: '+data.tasks.join('; ')+'\nПамять: '+data.mem.join('; '));return true}
 function onReply(j){const r=JSON.parse(j),a=r.action||{};busy=false;orb('','');add(r.say);if(a.type=='task'&&a.text)data.tasks.push(a.text);if(a.type=='remember'&&a.text)data.mem.push(a.text);draw()}
 function onError(m){busy=false;orb('','Orbni bosib gapiring');add(m,'err')}
@@ -37,5 +45,15 @@ $('auto').checked=localStorage.auto!='0';$('wake').checked=localStorage.wake=='1
 $('auto').onchange=e=>{localStorage.auto=e.target.checked?'1':'0';A.setAuto(e.target.checked)};
 $('wake').onchange=e=>localStorage.wake=e.target.checked?'1':'0';
 function tick(){$('clock').textContent=new Date().toLocaleString('ru-RU');const s=JSON.parse(A.stats());$('stats').innerHTML=[['Xotira',s.ram],['Disk',s.disk],['Batareya',s.bat]].map(([n,v])=>`${n}: ${v}%<progress max="100" value="${v}"></progress>`).join('<br>')+`<br>Internet: ${s.net?'bor':'yo‘q'}`}
-A.setAuto($('auto').checked);draw();tick();setInterval(tick,2000);ear('off');
+A.setAuto($('auto').checked);
+function use(t){const v=$('q').value.trim();if(!v){$('q').focus();$('st').textContent='Avval so‘zni yozing';return}A.run(t,v);$('q').value=''}
+function kill(){$('auto').checked=false;localStorage.auto='0';A.setAuto(false);A.stop()}
+function scan(){const s=JSON.parse(A.stats());add(`Tizim tahlili\nOperativ xotira: ${s.ram}%\nDisk: ${s.disk}%\nBatareya: ${s.bat}%\nInternet: ${s.net?'bor':'yo‘q'}\nOxirgi yoqilgandan beri: ${s.up} soat`)}
+const g=$('globe').getContext('2d'),w=$('wave').getContext('2d');let f=0;
+function paint(){f++;const m=$('orb').className,k=m=='speak'?3:m=='think'?2.5:m=='listen'?1.8:1,a=f*.012*k;g.clearRect(0,0,340,250);g.shadowBlur=8;g.shadowColor='#2fd2ff';
+for(let i=1;i<10;i++){const la=i*Math.PI/10-Math.PI/2;for(let j=0;j<22;j++){const lo=j*Math.PI/11+a,z=Math.cos(la)*Math.cos(lo);g.fillStyle=`rgba(90,220,255,${.3+.7*Math.max(z,0)})`;g.fillRect(170+92*Math.cos(la)*Math.sin(lo),125+92*Math.sin(la),2+z,2+z)}}
+[['#2fd2ff',-.35,1],['#ffb23f',.35,-1]].forEach(([c,t,d])=>{g.strokeStyle=c;g.lineWidth=2;g.beginPath();g.ellipse(170,125,150,42,t,0,7);g.stroke();const q=a*2*d,x=150*Math.cos(q),y=42*Math.sin(q);g.fillStyle=c;g.beginPath();g.arc(170+x*Math.cos(t)-y*Math.sin(t),125+x*Math.sin(t)+y*Math.cos(t),5,0,7);g.fill()});
+g.fillStyle='#fff';g.font='bold 30px sans-serif';g.textAlign='center';g.fillText('JARVIS',170,135);
+w.clearRect(0,0,500,46);w.fillStyle='#2fd2ff';for(let i=0;i<80;i++){const h=2+(m?Math.abs(Math.sin(f*.2*k+i*.7)*Math.sin(i*.13+f*.05))*40:2);w.fillRect(i*6.3,23-h/2,3,h)}}
+setInterval(paint,40);draw();tick();setInterval(tick,2000);ear('off');
 </script>

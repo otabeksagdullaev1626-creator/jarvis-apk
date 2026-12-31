@@ -6,6 +6,10 @@ import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.*
 import android.provider.AlarmClock
+import android.provider.Settings
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -29,6 +33,7 @@ class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("s", MODE_PRIVATE) }
     private var ear: SpeechRecognizer? = null
     private var auto = true
+    private var voice = true
     private var active = false
     private var hearing = false
     private var thinking = false
@@ -38,7 +43,7 @@ class MainActivity : Activity() {
     private val system = """Ты Jarvis, голосовой помощник на Android-планшете. Отвечай по-русски, точно и по делу. Свежие факты проверяй поиском. Не знаешь или не расслышал - скажи или переспроси, не выдумывай.
 Верни только JSON: {"say":"ответ","html":"","action":null}.
 html: только если просят интерфейс или инструмент, полная самодостаточная страница без внешних ссылок.
-action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minute":0}, {"type":"task","text":"задача"}, {"type":"remember","text":"факт"} или null.
+action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minute":0}, {"type":"task","text":"задача"}, {"type":"remember","text":"факт"}, {"type":"timer","value":"секунды"}, {"type":"torch","value":"on|off"}, {"type":"volume","value":"up|down"}, {"type":"search|youtube|maps","value":"запрос"}, {"type":"dial","value":"номер"}, {"type":"settings","value":"wifi|bluetooth|sound|display"} или null.
 Не говори, что сделал то, чего нет в этих действиях."""
 
     override fun onCreate(b: Bundle?) {
@@ -106,6 +111,8 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
 
     inner class Bridge {
         @JavascriptInterface fun listen() { runOnUiThread { tts.stop(); speaking = false; deaf(); hear(true) } }
+        @JavascriptInterface fun run(type: String, value: String) { runOnUiThread { act(JSONObject().put("type", type).put("value", value)) } }
+        @JavascriptInterface fun setVoice(on: Boolean) { voice = on }
         @JavascriptInterface fun stop() { runOnUiThread { tts.stop(); quiet() } }
         @JavascriptInterface fun setAuto(on: Boolean) { runOnUiThread { auto = on; if (on) later(300) else deaf() } }
         @JavascriptInterface fun ask(q: String, context: String) { runOnUiThread { request(q, context) } }
@@ -116,6 +123,7 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
             getSystemService(ActivityManager::class.java).getMemoryInfo(m)
             val d = StatFs(filesDir.path)
             return JSONObject()
+                .put("up", SystemClock.elapsedRealtime() / 3600000)
                 .put("ram", 100 - m.availMem * 100 / m.totalMem)
                 .put("disk", 100 - d.availableBytes * 100 / d.totalBytes)
                 .put("bat", getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY))
@@ -144,7 +152,7 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
                 .put("thinkingConfig", JSONObject().put("thinkingLevel", "low")))
         thread {
             val result = runCatching {
-                val c = post(body)
+                val c = post(body, q)
                 val parts = JSONObject(c.inputStream.bufferedReader().readText()).getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
                 JSONObject((0 until parts.length()).map { parts.getJSONObject(it) }.filter { !it.optBoolean("thought") }.joinToString("") { it.optString("text") })
             }
@@ -155,7 +163,7 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
                     while (history.size > 12) history.removeAt(0)
                     js("onReply", r.toString())
                     speaking = true; js("ear", "speak")
-                    if (tts.speak(r.optString("say"), TextToSpeech.QUEUE_FLUSH, null, "a") != TextToSpeech.SUCCESS) quiet()
+                    if (!voice || tts.speak(r.optString("say"), TextToSpeech.QUEUE_FLUSH, null, "a") != TextToSpeech.SUCCESS) quiet()
                     val html = r.optString("html")
                     if (html.isNotBlank()) show(html)
                     r.optJSONObject("action")?.let { act(it) }
@@ -164,21 +172,27 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
         }
     }
 
-    private fun post(body: JSONObject): HttpURLConnection {
-        var code = 0
-        val flash = "gemini-flash-latest"
-        for ((m, search) in listOf(flash to true, flash to false, "gemini-3.5-flash-lite" to false)) {
-            if (search) body.put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject()))) else body.remove("tools")
-            val c = URL("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent").openConnection() as HttpURLConnection
-            c.connectTimeout = 10000; c.readTimeout = 60000; c.doOutput = true
-            c.setRequestProperty("Content-Type", "application/json")
-            c.setRequestProperty("x-goog-api-key", prefs.getString("key", ""))
-            c.outputStream.use { it.write(body.toString().toByteArray()) }
-            code = c.responseCode
-            if (code == 200) return c
-            if (code == 401 || code == 403) break
+    private fun post(body: JSONObject, q: String): HttpURLConnection {
+        fun has(r: String) = Regex(r, RegexOption.IGNORE_CASE).containsMatchIn(q)
+        val fresh = has("новост|погод|курс|сейчас|найди|последн")
+        val heavy = fresh || has("интерфейс|создай|сделай|код|объясни")
+        val models = listOf("gemini-3.5-flash-lite", "gemini-flash-latest")
+        var fail = ""
+        for ((i, m) in (if (heavy) models.reversed() else models).withIndex()) {
+            if (fresh && i == 0) body.put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject()))) else body.remove("tools")
+            try {
+                val c = URL("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent").openConnection() as HttpURLConnection
+                c.connectTimeout = 8000; c.readTimeout = if (heavy) 60000 else 15000; c.doOutput = true
+                c.setRequestProperty("Content-Type", "application/json")
+                c.setRequestProperty("x-goog-api-key", prefs.getString("key", ""))
+                c.outputStream.use { it.write(body.toString().toByteArray()) }
+                val code = c.responseCode
+                if (code == 200) return c
+                fail = "Server xatosi $code: " + if (code == 429) "limit tugadi" else if (code >= 500) "Google serveri band" else "so'rov rad etildi"
+                if (code == 401 || code == 403) break
+            } catch (e: java.io.IOException) { fail = "Javob kechikdi yoki internet uzildi" }
         }
-        error("Server xatosi $code: " + if (code == 429) "limit tugadi, keyinroq urining" else if (code >= 500) "Google serveri band" else "API kalitni tekshiring")
+        error(fail)
     }
 
     // Generated pages get their own WebView, without access to the bridge.
@@ -192,7 +206,36 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
         try { startActivity(i) } catch (e: Exception) { js("onError", "Ochib bo'lmadi") }
     }
 
+    private fun openUrl(url: String) = launch(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+
+    private fun device(type: String, v: String) {
+        try {
+            when (type) {
+                "timer" -> launch(Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, v.toInt()).putExtra(AlarmClock.EXTRA_SKIP_UI, true))
+                "torch" -> {
+                    val cm = getSystemService(CameraManager::class.java)
+                    val id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
+                    if (id == null) js("onError", "Qurilmada chiroq topilmadi") else cm.setTorchMode(id, v == "on")
+                }
+                "volume" -> getSystemService(AudioManager::class.java).adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                    if (v == "up") AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                "search" -> openUrl("https://www.google.com/search?q=" + Uri.encode(v))
+                "youtube" -> openUrl("https://www.youtube.com/results?search_query=" + Uri.encode(v))
+                "maps" -> openUrl("geo:0,0?q=" + Uri.encode(v))
+                "dial" -> openUrl("tel:" + Uri.encode(v))
+                "settings" -> launch(Intent(when (v) {
+                    "wifi" -> Settings.ACTION_WIFI_SETTINGS
+                    "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
+                    "sound" -> Settings.ACTION_SOUND_SETTINGS
+                    "display" -> Settings.ACTION_DISPLAY_SETTINGS
+                    else -> Settings.ACTION_SETTINGS
+                }))
+            }
+        } catch (e: Exception) { js("onError", "Bajarib bo'lmadi") }
+    }
+
     private fun act(a: JSONObject) {
+        device(a.optString("type"), a.optString("value"))
         if (a.optString("type") == "alarm") {
             launch(Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, a.optInt("hour")).putExtra(AlarmClock.EXTRA_MINUTES, a.optInt("minute")))
         } else if (a.optString("type") == "open") {

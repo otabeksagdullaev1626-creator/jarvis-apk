@@ -1,0 +1,36 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box;margin:0}body{font:14px sans-serif;color:#d8f4ff;background:radial-gradient(circle at 50% 30%,#0b2b45,#030a14 70%) fixed;padding:10px}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}b{letter-spacing:6px;color:#3fe0ff;font-size:20px}#clock{color:#3fe0ff;font-size:22px}
+main{display:grid;gap:10px;grid-template-columns:1fr}@media(min-width:800px){main{grid-template-columns:230px 1fr 260px}}
+section{background:#06182acc;border:1px solid #17617f;border-radius:4px 16px;padding:10px;margin-bottom:10px}h2{font-size:12px;color:#6fd8f5;margin-bottom:8px}
+button,select,input{font:inherit;color:#d8f4ff;background:#0a2a40;border:1px solid #1d7fa3;border-radius:8px;padding:10px;width:100%;margin-bottom:6px}
+#orb{display:block;width:170px;height:170px;margin:6px auto;border-radius:50%;border:2px solid #3fe0ff;background:repeating-radial-gradient(circle,#3fe0ff22 0 2px,transparent 2px 14px);box-shadow:0 0 40px #3fe0ff88,inset 0 0 40px #3fe0ff55;font-size:22px;letter-spacing:4px}
+.busy{animation:p 1s infinite alternate}@keyframes p{to{box-shadow:0 0 80px #3fe0ff,inset 0 0 70px #3fe0ff}}
+#log{height:240px;overflow:auto;white-space:pre-wrap;line-height:1.5}
+.r{display:flex;justify-content:space-between;margin:4px 0}progress{width:100%;height:6px;accent-color:#3fe0ff}
+li{display:flex;gap:6px;justify-content:space-between;margin-bottom:6px}ul{padding:0}li button{width:auto;padding:2px 8px;margin:0}
+</style>
+<header><b>JARVIS</b><span id="clock"></span></header>
+<main>
+<div><section><h2>TIZIM HOLATI</h2><div id="stats"></div></section>
+<section><h2>REJIM</h2><select id="mode"><option value="">Suhbatdosh</option><option value="Ты эксперт-программист.">Kodchi</option><option value="Переводи между узбекским, русским и английским.">Tarjimon</option></select><button onclick="A.setKey()">API kalit</button></section></div>
+<div><section><button id="orb" onclick="A.listen()">GAPIR</button><div id="log">Tinglashga tayyorman.</div><input id="q" placeholder="Buyruq yozing va Enter bosing"></section></div>
+<div><section><h2>TEZKOR BUYRUQLAR</h2><button onclick="send('Дай краткую сводку моих задач на сегодня')">Kunlik xulosa</button><button onclick="A.calendar()">Taqvim</button><button onclick="send('Создай интерфейс калькулятора')">Kalkulyator</button></section>
+<section><h2>VAZIFALAR</h2><input id="t" placeholder="Yangi vazifa"><ul id="tasks"></ul></section>
+<section><h2>XOTIRA</h2><ul id="mem"></ul></section></div>
+</main>
+<script>
+const $=i=>document.getElementById(i),load=k=>{try{return JSON.parse(localStorage[k])}catch(e){return[]}};
+const data={tasks:load('tasks'),mem:load('mem')};let busy=false;
+function draw(){for(const k in data){localStorage[k]=JSON.stringify(data[k]);$(k).replaceChildren(...data[k].map((x,i)=>{const l=document.createElement('li'),s=document.createElement('span'),b=document.createElement('button');s.textContent=x;b.textContent='✕';b.onclick=()=>{data[k].splice(i,1);draw()};l.append(s,b);return l}))}}
+function say(s){$('log').textContent+='\n\n'+s;$('log').scrollTop=1e9}
+function state(v){busy=v;$('orb').classList.toggle('busy',v);$('orb').textContent=v?'…':'GAPIR'}
+function send(q){if(busy||!q)return false;state(true);say('Siz: '+q);A.ask(q,$('mode').value+'\nЗадачи: '+data.tasks.join('; ')+'\nПамять: '+data.mem.join('; '));return true}
+function onReply(j){const r=JSON.parse(j),a=r.action||{};state(false);say('Jarvis: '+r.say);if(a.type=='task'&&a.text)data.tasks.push(a.text);if(a.type=='remember'&&a.text)data.mem.push(a.text);draw()}
+function onError(m){state(false);say('Xato: '+m)}
+$('q').onkeydown=e=>{if(e.key=='Enter'&&send(e.target.value.trim()))e.target.value=''};
+$('t').onkeydown=e=>{const v=e.target.value.trim();if(e.key=='Enter'&&v){data.tasks.push(v);e.target.value='';draw()}};
+function tick(){$('clock').textContent=new Date().toLocaleTimeString('ru-RU');const s=JSON.parse(A.stats());$('stats').innerHTML=[['Operativ xotira',s.ram],['Disk',s.disk],['Batareya',s.bat]].map(([n,v])=>`<div class="r"><span>${n}</span><span>${v}%</span></div><progress max="100" value="${v}"></progress>`).join('')+`<div class="r"><span>Internet</span><span>${s.net?'Ulangan':'Yo‘q'}</span></div>`}
+draw();tick();setInterval(tick,1000);
+</script>

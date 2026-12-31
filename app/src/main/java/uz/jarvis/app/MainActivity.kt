@@ -2,15 +2,16 @@ package uz.jarvis.app
 
 import android.app.*
 import android.content.*
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.*
 import android.provider.AlarmClock
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
-import android.view.View
-import android.view.inputmethod.EditorInfo
+import android.webkit.JavascriptInterface
 import android.webkit.WebView
-import android.widget.*
+import android.widget.EditText
+import android.widget.FrameLayout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -19,38 +20,28 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
-    private lateinit var log: TextView
     private lateinit var web: WebView
-    private lateinit var input: EditText
     private lateinit var tts: TextToSpeech
     private val history = mutableListOf<JSONObject>()
     private val prefs by lazy { getSharedPreferences("s", MODE_PRIVATE) }
-    private var busy = false
-    private var downloadId = -1L
-
     private val system = """Ты Jarvis, голосовой помощник на Android-планшете. Отвечай по-русски, кратко.
-Верни только JSON: {"say":"текст ответа","html":"","action":null}.
-html: если просят интерфейс или инструмент, дай полную самодостаточную HTML-страницу без внешних ссылок.
-action: {"type":"open","app":"название"} или {"type":"alarm","hour":7,"minute":0}, иначе null.
+Верни только JSON: {"say":"ответ","html":"","action":null}.
+html: только если просят интерфейс или инструмент, полная самодостаточная страница без внешних ссылок.
+action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minute":0}, {"type":"task","text":"задача"}, {"type":"remember","text":"факт"} или null.
 Не говори, что сделал то, чего нет в этих действиях."""
-
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 32, 32, 32); setBackgroundColor(0xFF10233F.toInt()); setOnApplyWindowInsetsListener { v, i -> v.setPadding(32, i.systemWindowInsetTop + 32, 32, i.systemWindowInsetBottom + 32); i } }
-        log = TextView(this).apply { textSize = 20f; setTextColor(-1); text = "Gapiring yoki yozing." }
-        val scroll = ScrollView(this).apply { addView(log) }
-        web = WebView(this).apply { settings.javaScriptEnabled = true; settings.blockNetworkLoads = true; visibility = View.GONE }
-        input = EditText(this).apply {
-            hint = "Buyruq yozing"; setTextColor(-1); setHintTextColor(0xFF9FB3D1.toInt()); isSingleLine = true
-            imeOptions = EditorInfo.IME_ACTION_SEND
-            setOnEditorActionListener { _, _, _ -> val t = text.toString().trim(); if (t.isNotEmpty() && ask(t)) setText(""); true }
+        web = WebView(this).apply {
+            settings.javaScriptEnabled = true; settings.domStorageEnabled = true; settings.blockNetworkLoads = true
+            setBackgroundColor(0xFF030A14.toInt())
+            addJavascriptInterface(Bridge(), "A")
+            loadUrl("file:///android_asset/ui.html")
         }
-        val mic = Button(this).apply { text = "Gapirish"; textSize = 24f; setOnClickListener { listen() } }
-        val key = Button(this).apply { text = "API kalit"; setOnClickListener { askKey() } }
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(web, LinearLayout.LayoutParams(-1, 0, 2f))
-        root.addView(input); root.addView(mic, LinearLayout.LayoutParams(-1, 160)); root.addView(key)
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(0xFF030A14.toInt()); addView(web)
+            setOnApplyWindowInsetsListener { v, i -> v.setPadding(i.systemWindowInsetLeft, i.systemWindowInsetTop, i.systemWindowInsetRight, i.systemWindowInsetBottom); i }
+        }
         setContentView(root)
         tts = TextToSpeech(this) { if (it == TextToSpeech.SUCCESS) tts.language = Locale("ru", "RU") }
         if (prefs.getString("key", "").isNullOrEmpty()) askKey()
@@ -59,6 +50,39 @@ action: {"type":"open","app":"название"} или {"type":"alarm","hour":7
 
     override fun onDestroy() { tts.shutdown(); super.onDestroy() }
 
+    inner class Bridge {
+        @JavascriptInterface fun listen() = runOnUiThread {
+            tts.stop()
+            try {
+                startActivityForResult(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU"), 1)
+            } catch (e: ActivityNotFoundException) { js("onError", "Ovozni tanish xizmati topilmadi") }
+        }
+        @JavascriptInterface fun ask(q: String, context: String) { runOnUiThread { request(q, context) } }
+        @JavascriptInterface fun setKey() { runOnUiThread { askKey() } }
+        @JavascriptInterface fun calendar() { runOnUiThread { launch(Intent(Intent.ACTION_VIEW, Uri.parse("content://com.android.calendar/time"))) } }
+        @JavascriptInterface fun stats(): String {
+            val m = ActivityManager.MemoryInfo()
+            getSystemService(ActivityManager::class.java).getMemoryInfo(m)
+            val d = StatFs(filesDir.path)
+            return JSONObject()
+                .put("ram", 100 - m.availMem * 100 / m.totalMem)
+                .put("disk", 100 - d.availableBytes * 100 / d.totalBytes)
+                .put("bat", getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY))
+                .put("net", getSystemService(ConnectivityManager::class.java).activeNetwork != null)
+                .toString()
+        }
+    }
+
+    private fun js(fn: String, arg: String) = web.evaluateJavascript("$fn(${JSONObject.quote(arg)})", null)
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(r: Int, c: Int, d: Intent?) {
+        super.onActivityResult(r, c, d)
+        if (r == 1) d?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { js("send", it) }
+    }
+
     private fun askKey() {
         val e = EditText(this)
         AlertDialog.Builder(this).setTitle("Gemini API kalit").setView(e)
@@ -66,55 +90,35 @@ action: {"type":"open","app":"название"} или {"type":"alarm","hour":7
             .setNegativeButton("Bekor qilish", null).show()
     }
 
-    private fun listen() {
-        tts.stop()
-        try {
-            startActivityForResult(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU"), 1)
-        } catch (e: ActivityNotFoundException) { add("Ovozni tanish xizmati topilmadi. Google ilovasini o'rnating.") }
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(r: Int, c: Int, d: Intent?) {
-        super.onActivityResult(r, c, d)
-        if (r == 1) d?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { ask(it) }
-    }
-
-    private fun add(s: String) { log.append("\n\n$s"); (log.parent as ScrollView).post { (log.parent as ScrollView).fullScroll(View.FOCUS_DOWN) } }
-
     private fun msg(role: String, t: String) = JSONObject().put("role", role).put("parts", JSONArray().put(JSONObject().put("text", t)))
 
-    private fun ask(q: String): Boolean {
-        if (busy) return false
-        busy = true; add("Siz: $q"); add("O'ylayapman…")
+    private fun request(q: String, context: String) {
         val body = JSONObject()
-            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", "$system\n$context"))))
             .put("contents", JSONArray(history + msg("user", q)))
             .put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
+            .toString()
         thread {
             val result = runCatching {
-                val c = send(body.toString())
+                val c = post(body)
                 val parts = JSONObject(c.inputStream.bufferedReader().readText()).getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
                 JSONObject((0 until parts.length()).map { parts.getJSONObject(it) }.filter { !it.optBoolean("thought") }.joinToString("") { it.optString("text") })
             }
             runOnUiThread {
-                busy = false
                 result.onSuccess { r ->
-                    val say = r.optString("say")
                     history.add(msg("user", q)); history.add(msg("model", r.toString()))
                     while (history.size > 12) history.removeAt(0)
-                    add("Jarvis: $say"); tts.speak(say, TextToSpeech.QUEUE_FLUSH, null, "a")
+                    js("onReply", r.toString())
+                    tts.speak(r.optString("say"), TextToSpeech.QUEUE_FLUSH, null, "a")
                     val html = r.optString("html")
-                    if (html.isNotBlank()) { web.visibility = View.VISIBLE; web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null) }
+                    if (html.isNotBlank()) show(html)
                     r.optJSONObject("action")?.let { act(it) }
-                }.onFailure { add("Xato: ${it.message}") }
+                }.onFailure { js("onError", it.message ?: "noma'lum xato") }
             }
         }
-        return true
     }
 
-    private fun send(body: String): HttpURLConnection {
+    private fun post(body: String): HttpURLConnection {
         var code = 0
         for ((i, m) in listOf("gemini-flash-latest", "gemini-flash-latest", "gemini-3.5-flash-lite").withIndex()) {
             if (i > 0) Thread.sleep(2000)
@@ -130,18 +134,27 @@ action: {"type":"open","app":"название"} или {"type":"alarm","hour":7
         error("Server xatosi $code: " + if (code == 429) "limit tugadi, keyinroq urining" else if (code >= 500) "Google serveri band, keyinroq urining" else "API kalitni tekshiring")
     }
 
+    // Generated pages get their own WebView, without access to the bridge.
+    private fun show(html: String) {
+        val w = WebView(this).apply { settings.javaScriptEnabled = true; settings.blockNetworkLoads = true; minimumHeight = 900 }
+        w.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
+        AlertDialog.Builder(this).setView(w).setPositiveButton("Yopish", null).show()
+    }
+
+    private fun launch(i: Intent) {
+        try { startActivity(i) } catch (e: Exception) { js("onError", "Ochib bo'lmadi") }
+    }
+
     private fun act(a: JSONObject) {
-        try {
-            if (a.optString("type") == "alarm") {
-                startActivity(Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, a.getInt("hour")).putExtra(AlarmClock.EXTRA_MINUTES, a.getInt("minute")))
-            } else if (a.optString("type") == "open") {
-                val name = a.getString("app")
-                val apps = packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-                val hit = apps.firstOrNull { name.isNotBlank() && it.loadLabel(packageManager).toString().contains(name, true) }
-                if (hit == null) add("\"$name\" ilovasi topilmadi.")
-                else startActivity(packageManager.getLaunchIntentForPackage(hit.activityInfo.packageName)!!)
-            }
-        } catch (e: Exception) { add("Bajarib bo'lmadi: ${e.message}") }
+        if (a.optString("type") == "alarm") {
+            launch(Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, a.optInt("hour")).putExtra(AlarmClock.EXTRA_MINUTES, a.optInt("minute")))
+        } else if (a.optString("type") == "open") {
+            val name = a.optString("app")
+            val hit = packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                .firstOrNull { name.isNotBlank() && it.loadLabel(packageManager).toString().contains(name, true) }
+            val i = hit?.let { packageManager.getLaunchIntentForPackage(it.activityInfo.packageName) }
+            if (i == null) js("onError", "\"$name\" ilovasi topilmadi") else launch(i)
+        }
     }
 
     private fun update() = thread {
@@ -152,7 +165,7 @@ action: {"type":"open","app":"название"} или {"type":"alarm","hour":7
             val page = Uri.parse("https://github.com/${BuildConfig.REPO}/releases/latest")
             runOnUiThread {
                 AlertDialog.Builder(this).setTitle("Yangi versiya bor")
-                    .setPositiveButton("Ochish") { _, _ -> startActivity(Intent(Intent.ACTION_VIEW, page)) }
+                    .setPositiveButton("Ochish") { _, _ -> launch(Intent(Intent.ACTION_VIEW, page)) }
                     .setNegativeButton("Keyin", null).show()
             }
         }

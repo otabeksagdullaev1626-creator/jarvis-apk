@@ -176,20 +176,20 @@ action: {"type":"open","app":"название"}, {"type":"alarm","hour":7,"minu
         fun has(r: String) = Regex(r, RegexOption.IGNORE_CASE).containsMatchIn(q)
         val fresh = has("новост|погод|курс|сейчас|найди|последн")
         val heavy = fresh || has("интерфейс|создай|сделай|код|объясни")
-        val models = listOf("gemini-3.5-flash-lite", "gemini-flash-latest")
+        val models = listOf("gemini-flash-latest", "gemini-3.5-flash-lite")
         var fail = ""
-        for ((i, m) in (if (heavy) models.reversed() else models).withIndex()) {
+        for ((i, m) in models.withIndex()) {
             if (fresh && i == 0) body.put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject()))) else body.remove("tools")
             try {
                 val c = URL("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent").openConnection() as HttpURLConnection
-                c.connectTimeout = 8000; c.readTimeout = if (heavy) 60000 else 15000; c.doOutput = true
+                c.connectTimeout = 8000; c.readTimeout = if (heavy) 60000 else 25000; c.doOutput = true
                 c.setRequestProperty("Content-Type", "application/json")
                 c.setRequestProperty("x-goog-api-key", prefs.getString("key", ""))
                 c.outputStream.use { it.write(body.toString().toByteArray()) }
                 val code = c.responseCode
                 if (code == 200) return c
-                fail = "Server xatosi $code: " + if (code == 429) "limit tugadi" else if (code >= 500) "Google serveri band" else "so'rov rad etildi"
-                if (code == 401 || code == 403) break
+                fail = "Server xatosi $code: " + if (code == 429) "limit tugadi" else if (code >= 500) "Google serveri band" else c.errorStream?.bufferedReader()?.readText()?.let { t -> runCatching { JSONObject(t).getJSONObject("error").getString("message").take(200) }.getOrNull() } ?: "so'rov rad etildi"
+                if (code == 401) break
             } catch (e: java.io.IOException) { fail = "Javob kechikdi yoki internet uzildi" }
         }
         error(fail)
